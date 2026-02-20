@@ -1,6 +1,4 @@
 services:
-
-  # ── PRIMARY (read/write) ──────────────────────────────────────────
   pg_primary:
     image: postgres:16
     container_name: pg_primary
@@ -63,7 +61,7 @@ services:
     networks:
       - pg_net
 
-  # ── PGBOUNCER (write path — pools connections to primary) ─────────
+  # (write path — pools connections to primary) ─────────
   pgbouncer_primary:
     image: edoburu/pgbouncer:latest
     container_name: pgbouncer_primary
@@ -87,7 +85,7 @@ services:
     networks:
       - pg_net
 
-  # ── PGBOUNCER (read path — pools connections to HAProxy → replicas) ─
+  # (read path — pools connections to HAProxy → replicas) ─
   pgbouncer_replica:
     image: edoburu/pgbouncer:latest
     container_name: pgbouncer_replica
@@ -110,7 +108,6 @@ services:
     networks:
       - pg_net
 
-  # ── HAPROXY (load balancer across all replicas) ───────────────────
   haproxy:
     image: haproxy:2.9
     container_name: pg_haproxy
