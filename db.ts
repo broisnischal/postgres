@@ -16,7 +16,7 @@ export const primary = new Pool({
     max: 20,
 });
 
-// Reads → PgBouncer (transaction pooling) → HAProxy (leastconn) → Replicas
+//PgBouncer(transaction pooling) → HAProxy(leastconn) → Replicas
 export const replica = new Pool({
     connectionString: "postgresql://replicator_admin:secret@localhost:6433/myapp",
     max: 40,
