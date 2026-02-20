@@ -1,0 +1,132 @@
+services:
+
+  # ── PRIMARY (read/write) ──────────────────────────────────────────
+  pg_primary:
+    image: postgres:16
+    container_name: pg_primary
+    environment:
+      POSTGRES_USER: replicator_admin
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: myapp
+    ports:
+      - "5433:5432"
+    volumes:
+      - pg_primary_data:/var/lib/postgresql/data
+      - ./init-primary.sh:/docker-entrypoint-initdb.d/init-primary.sh
+    command: >
+      postgres
+        -c wal_level=replica
+        -c max_wal_senders=10
+        -c max_replication_slots=10
+        -c hot_standby=on
+        -c wal_keep_size=1GB
+        -c shared_buffers=256MB
+        -c effective_cache_size=768MB
+        -c work_mem=16MB
+        -c maintenance_work_mem=128MB
+        -c max_connections=200
+        -c checkpoint_completion_target=0.9
+        -c wal_buffers=16MB
+        -c random_page_cost=1.1
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U replicator_admin -d myapp"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks:
+      - pg_net
+
+  # ── REPLICAS (read-only, scale with: docker compose up -d --scale pg_replica=N) ──
+  pg_replica:
+    image: postgres:16
+    environment:
+      PGUSER: replicator_admin
+      PGPASSWORD: secret
+    volumes:
+      - ./replica-entrypoint.sh:/replica-entrypoint.sh:ro
+    depends_on:
+      pg_primary:
+        condition: service_healthy
+    deploy:
+      replicas: 3
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    entrypoint: /bin/bash
+    command: ["/replica-entrypoint.sh"]
+    networks:
+      - pg_net
+
+  # ── PGBOUNCER (write path — pools connections to primary) ─────────
+  pgbouncer_primary:
+    image: edoburu/pgbouncer:latest
+    container_name: pgbouncer_primary
+    environment:
+      DB_HOST: pg_primary
+      DB_PORT: "5432"
+      DB_USER: replicator_admin
+      DB_PASSWORD: secret
+      DB_NAME: myapp
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "1000"
+      DEFAULT_POOL_SIZE: "50"
+      MIN_POOL_SIZE: "10"
+      RESERVE_POOL_SIZE: "10"
+      AUTH_TYPE: scram-sha-256
+    ports:
+      - "6432:5432"
+    depends_on:
+      pg_primary:
+        condition: service_healthy
+    networks:
+      - pg_net
+
+  # ── PGBOUNCER (read path — pools connections to HAProxy → replicas) ─
+  pgbouncer_replica:
+    image: edoburu/pgbouncer:latest
+    container_name: pgbouncer_replica
+    environment:
+      DB_HOST: haproxy
+      DB_PORT: "5430"
+      DB_USER: replicator_admin
+      DB_PASSWORD: secret
+      DB_NAME: myapp
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "2000"
+      DEFAULT_POOL_SIZE: "80"
+      MIN_POOL_SIZE: "20"
+      RESERVE_POOL_SIZE: "20"
+      AUTH_TYPE: scram-sha-256
+    ports:
+      - "6433:5432"
+    depends_on:
+      - haproxy
+    networks:
+      - pg_net
+
+  # ── HAPROXY (load balancer across all replicas) ───────────────────
+  haproxy:
+    image: haproxy:2.9
+    container_name: pg_haproxy
+    ports:
+      - "5430:5430"
+      - "8404:8404"
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    depends_on:
+      - pg_replica
+    networks:
+      - pg_net
+
+volumes:
+  pg_primary_data:
+
+networks:
+  pg_net:
+    driver: bridge
